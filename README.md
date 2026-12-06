@@ -118,8 +118,219 @@ The parking-slot information is also displayed on the **Wokwi Serial Monitor** u
 17. Repeat the process continuously.
 
 ---
+## Program
+```
+#include "stm32l0xx_hal.h"
+#include <stdio.h"
+#include <string.h>
 
+/* Parking slot pins */
+#define SLOT1_PIN GPIO_PIN_12
+#define SLOT1_PORT GPIOA
+
+#define SLOT2_PIN GPIO_PIN_0
+#define SLOT2_PORT GPIOB
+
+/* Onboard LED */
+#define LED_PIN GPIO_PIN_3
+#define LED_PORT GPIOB
+
+UART_HandleTypeDef huart2;
+
+uint8_t slot1 = 0;
+uint8_t slot2 = 0;
+
+uint8_t last1 = 1;
+uint8_t last2 = 1;
+
+uint32_t time1 = 0;
+uint32_t time2 = 0;
+
+/* UART output */
+int _write(int file, char *ptr, int len)
+{
+    HAL_UART_Transmit(&huart2, (uint8_t *)ptr,
+                      len, HAL_MAX_DELAY);
+    return len;
+}
+
+/* Clock configuration */
+void SystemClock_Config(void)
+{
+    RCC_OscInitTypeDef osc = {0};
+    RCC_ClkInitTypeDef clk = {0};
+
+    osc.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+    osc.HSIState = RCC_HSI_ON;
+    osc.PLL.PLLState = RCC_PLL_NONE;
+
+    HAL_RCC_OscConfig(&osc);
+
+    clk.ClockType = RCC_CLOCKTYPE_HCLK |
+                    RCC_CLOCKTYPE_SYSCLK |
+                    RCC_CLOCKTYPE_PCLK1 |
+                    RCC_CLOCKTYPE_PCLK2;
+
+    clk.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+    clk.AHBCLKDivider = RCC_SYSCLK_DIV1;
+    clk.APB1CLKDivider = RCC_HCLK_DIV1;
+    clk.APB2CLKDivider = RCC_HCLK_DIV1;
+
+    HAL_RCC_ClockConfig(&clk, FLASH_LATENCY_0);
+}
+
+/* GPIO configuration */
+void GPIO_Init_Custom(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    /* Button 1 */
+    gpio.Pin = SLOT1_PIN;
+    gpio.Mode = GPIO_MODE_INPUT;
+    gpio.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(SLOT1_PORT, &gpio);
+
+    /* Button 2 */
+    gpio.Pin = SLOT2_PIN;
+    gpio.Mode = GPIO_MODE_INPUT;
+    gpio.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(SLOT2_PORT, &gpio);
+
+    /* LED */
+    gpio.Pin = LED_PIN;
+    gpio.Mode = GPIO_MODE_OUTPUT_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(LED_PORT, &gpio);
+
+    HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+}
+
+/* USART2 configuration */
+void UART_Init_Custom(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_USART2_CLK_ENABLE();
+
+    gpio.Pin = GPIO_PIN_2 | GPIO_PIN_15;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    gpio.Alternate = GPIO_AF4_USART2;
+
+    HAL_GPIO_Init(GPIOA, &gpio);
+
+    huart2.Instance = USART2;
+    huart2.Init.BaudRate = 115200;
+    huart2.Init.WordLength = UART_WORDLENGTH_8B;
+    huart2.Init.StopBits = UART_STOPBITS_1;
+    huart2.Init.Parity = UART_PARITY_NONE;
+    huart2.Init.Mode = UART_MODE_TX_RX;
+    huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+
+    if (HAL_UART_Init(&huart2) != HAL_OK)
+    {
+        while (1);
+    }
+}
+
+/* Display parking status */
+void Display_Status(void)
+{
+    int available = 2 - slot1 - slot2;
+
+    HAL_GPIO_WritePin(LED_PORT, LED_PIN,
+        available == 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);
+
+    printf("\r\n------------------------\r\n");
+    printf("AUTOMATIC PARKING SYSTEM\r\n");
+
+    printf("Slot 1: %s\r\n",
+        slot1 ? "OCCUPIED" : "AVAILABLE");
+
+    printf("Slot 2: %s\r\n",
+        slot2 ? "OCCUPIED" : "AVAILABLE");
+
+    printf("Available Slots: %d\r\n", available);
+
+    if (available == 0)
+    {
+        printf("Parking Status: FULL\r\n");
+        printf("Entry Gate: CLOSED\r\n");
+    }
+    else
+    {
+        printf("Parking Status: SPACE AVAILABLE\r\n");
+        printf("Entry Gate: OPEN\r\n");
+    }
+
+    printf("------------------------\r\n");
+}
+
+/* Main function */
+int main(void)
+{
+    HAL_Init();
+
+    SystemClock_Config();
+
+    GPIO_Init_Custom();
+
+    UART_Init_Custom();
+
+    printf("\r\nSYSTEM STARTED\r\n");
+
+    Display_Status();
+
+    while (1)
+    {
+        uint8_t b1 = HAL_GPIO_ReadPin(SLOT1_PORT, SLOT1_PIN);
+        uint8_t b2 = HAL_GPIO_ReadPin(SLOT2_PORT, SLOT2_PIN);
+
+        uint32_t now = HAL_GetTick();
+        uint8_t changed = 0;
+
+        /* Button 1 debounce */
+        if (b1 == GPIO_PIN_RESET && last1 == 1 &&
+            (now - time1) > 40)
+        {
+            slot1 = !slot1;
+            time1 = now;
+            changed = 1;
+        }
+
+        last1 = b1;
+
+        /* Button 2 debounce */
+        if (b2 == GPIO_PIN_RESET && last2 == 1 &&
+            (now - time2) > 40)
+        {
+            slot2 = !slot2;
+            time2 = now;
+            changed = 1;
+        }
+
+        last2 = b2;
+
+        if (changed)
+        {
+            Display_Status();
+        }
+
+        HAL_Delay(20);
+    }
+}
+```
 ## Circuit Connections
+
+<img width="1600" height="763" alt="WhatsApp Image 2026-12-06 at 10 34 45 PM" src="https://github.com/user-attachments/assets/cd18fa39-47c8-409c-ab80-1167b808b31d" />
+
 
 ### Slot 1 Pushbutton
 
