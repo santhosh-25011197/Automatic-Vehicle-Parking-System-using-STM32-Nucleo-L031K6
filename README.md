@@ -492,6 +492,9 @@ This makes it easy to understand and test the parking-control logic without requ
 
 ## Expected Output
 
+<img width="899" height="1599" alt="WhatsApp Image 2026-12-09 at 11 14 53 AM" src="https://github.com/user-attachments/assets/5c5d5a8a-63f5-4b09-8f90-c8d66c067856" />
+
+
 ### Initially – Both Slots Available
 
 ~~~text
